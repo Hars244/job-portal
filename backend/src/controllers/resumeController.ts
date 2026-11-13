@@ -18,6 +18,9 @@ const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY,
 });
 
+// Make the model configurable so future deprecations are a one-line env change
+const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+
 // Define the interface for the expected AI output
 interface ExtractedResumeData {
   name?: string;
@@ -46,8 +49,8 @@ router.post(
       const rawText: string = pdfData.text;
 
       if (!rawText || rawText.trim().length === 0) {
-         res.status(400).json({ message: 'Could not read text from this PDF.' });
-         return;
+        res.status(400).json({ message: 'Could not read text from this PDF.' });
+        return;
       }
 
       // 3. Define the prompt
@@ -78,24 +81,32 @@ router.post(
           { role: 'system', content: 'You are an API that outputs strict JSON.' },
           { role: 'user', content: prompt }
         ],
-        model: 'llama-3.3-70b-versatile', // <--- Update this line right here!
-        temperature: 0, 
-        response_format: { type: 'json_object' }, 
+        model: GROQ_MODEL, // <--- Update this line right here!
+        temperature: 0,
+        response_format: { type: 'json_object' },
       });
 
       // 5. Extract the response content
       const aiResponse: string = chatCompletion.choices[0]?.message?.content || '{}';
 
-      // 6. Parse and strongly type the JSON
-      const extractedData: ExtractedResumeData = JSON.parse(aiResponse);
-      
+      // 6. Parse safely (strip stray markdown fences just in case)
+      const cleaned = aiResponse.replace(/```json|```/g, '').trim();
+
+      let extractedData: ExtractedResumeData;
+      try {
+        extractedData = JSON.parse(cleaned);
+      } catch {
+        res.status(502).json({ message: 'AI returned an invalid response. Please try again.' });
+        return;
+      }
+
       res.status(200).json(extractedData);
 
     } catch (error: any) {
       console.error('Error extracting resume data with Groq:', error);
-      res.status(500).json({ 
-        message: 'Failed to analyze resume', 
-        error: error.message 
+      res.status(500).json({
+        message: 'Failed to analyze resume',
+        error: error.message
       });
     }
   }
